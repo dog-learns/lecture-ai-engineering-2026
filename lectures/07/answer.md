@@ -79,25 +79,141 @@
 
 <!-- 基礎・実装・発展1・発展2の順に進め、できたところまで書いて提出します。 -->
 
-- どこまで進んだか：基礎 / 実装 / 発展1 / 発展2
-- やったこと：
+- どこまで進んだか：基礎 / 実装 
+- やったこと： 基礎として、Terraformを使ってアプリをデプロイし、
+  公開されたアプリから質問を送って回答を確認した。
+  また、CloudWatch LogsでLambdaの実行ログとBedrockの応答を確認した。
+
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
+  - 動作：
+    Lambdaのログから、Amazon Nova Lite（us.amazon.nova-lite-v1:0）が使われたことを確認した。
+    入力トークン数は2、出力トークン数は38、合計トークン数は40だった。
+    Lambdaの実行時間は2517.18 msだった。
+
+  - 公開範囲：
+    CloudFrontの画面はURLを知っている人が開けるが、チャットを利用するにはログインが必要である。
+    ログイン前にAPIへアクセスすると、{"message":"Unauthorized"}が返った。
+    サインアップできるのは、terraform.tfvarsのallowed_emailsに登録したメールアドレスだけである。
+    ログイン後は、チャットで質問を送り、Bedrockから回答を受け取れる。
+
+　- 構成：
+    CloudFront（aws_cloudfront_distribution.website）が画面を配信する。
+    S3（aws_s3_bucket.website）がHTML・JavaScript・CSSなどの画面ファイルを保存する。
+    Cognito（aws_cognito_user_pool.chatbot）が利用者のログインを管理する。
+    API Gateway（aws_api_gateway_rest_api.chatbot）がAPIの入口となり、
+    Cognitoの認証情報を検証する。
+    Lambda（aws_lambda_function.chat）が質問を処理し、
+    Amazon Bedrockを呼び出して回答を生成する。
+    CloudWatch Logs（aws_cloudwatch_log_group.chat_lambda）がLambdaの実行ログを保存する。
+    
 - AI ツールを使った箇所と、自分で確かめた範囲：
+  AIツールを使って、Codespaceの再開、AWS SSOログイン、Terraformコマンドの意味、
+  answer.mdの編集方法、エラーの原因を確認した。
+  AIから案内されたコマンドを実際にCodespaceで実行し、AWSへのログイン、
+  terraform plan、terraform apply、CloudFrontのID、ログイン前APIのUnauthorized、
+  Lambdaのログを自分で確かめた。
+  また、terraform state listを実行して、CloudFront、S3、Cognito、API Gateway、
+  Lambda、IAM、CloudWatch Logsなどのリソースを確認した。
+  月額試算の入力・出力トークン数はLambdaログで確認した。
+
 - 気づき・疑問：
+  Terraformのplanは、AWSにリソースを作成する前に、作成・変更・削除の内容を確認するための設計図だと分かった。
+  CloudFront、Cognito、API Gateway、Lambda、Bedrockなど複数のAWSサービスが連携して、チャットボットが動いていることに気づいた。
+  LambdaのログをCloudWatch Logsで確認することで、使用したモデル、トークン数、実行時間、Bedrockが呼び出されたことを確認できた。
+  Codespaceを再開するとAWSのログイン状態や環境変数が消えることがあるため、再開後にAWSへログインし直す必要がある点が注意点だと分かった。
+  TerraformのstateをS3に保存する理由と、Lambda・API Gateway・CloudFrontなど各サービスの料金がどのように積み上がるかを、さらに理解したい。
 
-### 実装 の記録
-
-<!-- 実装まで進んだら書きます。 -->
+### 実装の記録
 
 - 変更したところと理由：
+
+  `simplechat/terraform/terraform.tfvars` の `model_id` を変更した。
+
+  変更前：
+  `us.amazon.nova-lite-v1:0`
+
+  変更後：
+  `us.amazon.nova-micro-v1:0`
+
+  LiteとMicroの回答内容、出力トークン数、実行時間を比較するために変更した。
+
 - plan の差分（最後の行と、変わるリソース）：
+
+  最後の行：
+
+  `Plan: 0 to add, 1 to change, 0 to destroy.`
+
+  変わるリソース：
+
+  `aws_lambda_function.chat`
+
+  Lambdaの環境変数 `MODEL_ID` が次のように変更された。
+
+  `us.amazon.nova-lite-v1:0`
+  →
+  `us.amazon.nova-micro-v1:0`
+
+  Lambdaは削除・再作成ではなく、`update in-place` で更新された。
+  S3やCloudFrontの削除・置換はなかった。
+
 - 変更の前後の結果（同じ質問での違い）：
+
+  質問：
+
+  「今日の夜ご飯を3案提案してください。
+  各案は『料理名・主な材料・調理方法』を含め、
+  全体を400字以内で回答してください。」
+
+### Nova Liteの結果
+
+- モデル: `us.amazon.nova-lite-v1:0`
+- 出力トークン: 325
+- stopReason: `end_turn`
+- 実行時間: 約4.17秒
+- 結果: 3案が最後まで出力された
+
+### Nova Microの結果
+
+- モデル: `us.amazon.nova-micro-v1:0`
+- 出力トークン: 298
+- stopReason: `end_turn`
+- 実行時間: 約3.12秒
+- 結果: 3案が最後まで出力された
+
+### 比較
+
+今回の実行では、Microの方がLiteよりも出力トークン数が少なく、
+実行時間も短かった。
+
+- Lite: 325トークン、約4.17秒
+- Micro: 298トークン、約3.12秒
+
+どちらも `stopReason` は `end_turn` であり、
+回答は途中で切れなかった。
+
+ただし、入力トークン数はLiteが571、Microが1317で異なった。
+会話履歴の長さが異なっていたため、モデル以外の条件は完全には同じではない。
+
 - 戻し方と、戻した結果：
+  `terraform.tfvars` の `model_id` を
+  `us.amazon.nova-micro-v1:0` から
+  `us.amazon.nova-lite-v1:0` に戻した。
+
+  次のコマンドで戻し用のplanを作成した。
+  terraform plan -out=day7-restore.tfplan
+
+  planで次の差分を確認した。
+  Plan: 0 to add, 1 to change, 0 to destroy.
+
+  aws_lambda_function.chat の環境変数 MODEL_ID がMicroからLiteへ変更されることを確認した。
+　その後、次のコマンドで適用した。
+　terraform apply day7-restore.tfplan
+
+　Apply complete!と表示され、Liteへ戻った。
 
 ### 発展1 の記録
 
 <!-- 発展1 まで進んだら書きます。API キーは書きません。 -->
-
 - 接続先と、使ったモデル：
 - API の仕様（認証・リクエストとレスポンスの形）：
 - API キーの渡し方：
@@ -127,6 +243,6 @@
 <!-- 宿題まで書き終え、もう AWS を使わないと決めたときに片付けて、この欄を書いて push します。
      期限を過ぎても発展を続ける場合は「後で行う」を選んで予定の時期を書き、片付けたらこの欄を書き直して push します。 -->
 
-- 片付けの状況：済 / 後で行う（予定の時期：　　）
+- 片付けの状況： 後で行う（予定の時期：12月30日）
 - `terraform destroy` の最後の行：
 - state 用のバケットの削除（`delete-state-bucket.sh` の最後の行。バケット名に含まれるアカウント ID は伏せます）：
